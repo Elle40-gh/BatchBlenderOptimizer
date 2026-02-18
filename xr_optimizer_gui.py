@@ -314,7 +314,14 @@ class XROptimizerApp:
         ttk.Separator(pipe_frame, orient=tk.HORIZONTAL).grid(
             row=row_after_steps, column=0, sticky=tk.EW, pady=5)
 
-        param_start = row_after_steps + 1
+        # FBX export option
+        self.pipe_vars["bake_anim"] = tk.BooleanVar(
+            value=pipeline.get("bake_anim", False))
+        ttk.Checkbutton(pipe_frame, text="Bake animations (FBX export)",
+                        variable=self.pipe_vars["bake_anim"]).grid(
+            row=row_after_steps + 1, column=0, sticky=tk.W, pady=1)
+
+        param_start = row_after_steps + 2
         ttk.Label(pipe_frame, text="Max texture px:").grid(row=param_start, column=0, sticky=tk.W, pady=(5, 0))
         self.tex_size_var = tk.IntVar(value=pipeline.get("texture_max_size", 2048))
         tex_combo = ttk.Combobox(pipe_frame, textvariable=self.tex_size_var,
@@ -658,6 +665,7 @@ class XROptimizerApp:
                     "auto_smooth_angle": self.smooth_angle_var.get(),
                     "texture_downscale": self.pipe_vars["texture_downscale"].get(),
                     "texture_max_size": self.tex_size_var.get(),
+                    "bake_anim": self.pipe_vars["bake_anim"].get(),
                 }
             },
             "models": []

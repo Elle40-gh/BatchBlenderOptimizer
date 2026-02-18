@@ -192,7 +192,7 @@ def import_model(filepath):
     return True
 
 
-def export_model(filepath, original_ext):
+def export_model(filepath, original_ext, bake_anim=False):
     ext = original_ext.lower()
     bpy.ops.object.select_all(action='SELECT')
     try:
@@ -205,6 +205,7 @@ def export_model(filepath, original_ext):
                 mesh_smooth_type='FACE',
                 path_mode='COPY',
                 embed_textures=True,
+                bake_anim=bake_anim,
             )
         elif ext == ".obj":
             if bpy.app.version >= (3, 6, 0):
@@ -717,8 +718,9 @@ def process_model(model_entry, global_settings, model_index, total_models):
             print(f"  Backup: {backup_path}")
 
     # Export
+    bake_anim = pipeline.get("bake_anim", False)
     report_progress(model_index, total_models, filename, "exporting")
-    if export_model(filepath, ext):
+    if export_model(filepath, ext, bake_anim=bake_anim):
         reduction = (1 - final_tris / max(original_tris, 1)) * 100
         print(f"  Done: {original_tris:,} → {final_tris:,} tris ({reduction:.1f}% reduction) in {elapsed:.1f}s")
         report_result(filepath, "OK", original_tris, final_tris, elapsed)
