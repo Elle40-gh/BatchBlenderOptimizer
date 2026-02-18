@@ -217,10 +217,34 @@ class XROptimizerApp:
         self.file_count_var = tk.StringVar(value="0 models")
         ttk.Label(left_frame, textvariable=self.file_count_var).pack(pady=(5, 0))
 
-        # Right panel: Settings
-        right_frame = ttk.Frame(middle_frame, width=280)
-        right_frame.pack(side=tk.RIGHT, fill=tk.Y)
-        right_frame.pack_propagate(False)
+        # Right panel: Settings (scrollable)
+        right_outer = ttk.Frame(middle_frame, width=280)
+        right_outer.pack(side=tk.RIGHT, fill=tk.BOTH)
+        right_outer.pack_propagate(False)
+
+        right_canvas = tk.Canvas(right_outer, width=265, highlightthickness=0)
+        right_scrollbar = ttk.Scrollbar(right_outer, orient=tk.VERTICAL, command=right_canvas.yview)
+        right_frame = ttk.Frame(right_canvas)
+
+        right_frame.bind("<Configure>",
+            lambda e: right_canvas.configure(scrollregion=right_canvas.bbox("all")))
+        right_canvas.create_window((0, 0), window=right_frame, anchor="nw", width=260)
+        right_canvas.configure(yscrollcommand=right_scrollbar.set)
+
+        right_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # Mousewheel scrolling only when hovering over settings panel
+        def _on_settings_mousewheel(event):
+            right_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        def _bind_settings_scroll(event):
+            right_canvas.bind_all("<MouseWheel>", _on_settings_mousewheel)
+        def _unbind_settings_scroll(event):
+            right_canvas.unbind_all("<MouseWheel>")
+        right_canvas.bind("<Enter>", _bind_settings_scroll)
+        right_canvas.bind("<Leave>", _unbind_settings_scroll)
+        right_frame.bind("<Enter>", _bind_settings_scroll)
+        right_frame.bind("<Leave>", _unbind_settings_scroll)
 
         # Global settings
         global_frame = ttk.LabelFrame(right_frame, text="Decimation", padding=5)

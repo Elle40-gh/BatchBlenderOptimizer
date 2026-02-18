@@ -733,7 +733,12 @@ def main():
 
     print(f"\nXR Model Optimizer — Blender Pipeline")
     print(f"Models to process: {len(models)}")
-    print(f"Target tris: {global_settings['target_tris']:,}")
+    if "target_tris" in global_settings:
+        print(f"Mode: target_tris = {global_settings['target_tris']:,}")
+    elif "ratio" in global_settings:
+        print(f"Mode: ratio = {global_settings['ratio']:.0%}")
+    elif "per_object_max" in global_settings:
+        print(f"Mode: per_object_max = {global_settings['per_object_max']:,}")
     print(f"Pipeline: {json.dumps(global_settings['pipeline'], indent=2)}")
 
     for i, model in enumerate(models):
