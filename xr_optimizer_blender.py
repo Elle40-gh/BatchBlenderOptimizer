@@ -383,42 +383,127 @@ def step_merge_by_material(objects):
     print(f"    Merged {merged_count} objects ({len(material_groups)} material groups)")
 
 
-def step_decimate(objects, target_tris):
-    """Decimate meshes to target triangle count."""
+def step_decimate(objects, target_tris=None, ratio=None, per_object_max=None):
+    """Decimate meshes with multiple strategies.
+    
+    Modes (checked in order of priority):
+    - ratio: Fixed percentage reduction per object (0.0-1.0). 
+             e.g., 0.5 = reduce each submesh by 50%
+    - per_object_max: Max tris per individual submesh.
+             e.g., 3000 = no submesh exceeds 3k tris
+    - target_tris: Total tri budget distributed proportionally.
+             Bigger submeshes get more reduction, tiny ones less.
+    """
     current_total = get_total_tris(objects)
-    print(f"  [STEP] Decimate: {current_total:,} → target {target_tris:,}")
-
-    if current_total <= target_tris:
-        print(f"    Already below target, skipping")
+    mesh_objects = [obj for obj in objects if obj.type == 'MESH' and len(obj.data.polygons) >= 50]
+    
+    if not mesh_objects:
         return
 
-    global_ratio = target_tris / current_total
-    global_ratio = max(0.05, min(1.0, global_ratio))
-
-    for obj in objects:
-        if obj.type != 'MESH':
-            continue
-
-        obj_faces = len(obj.data.polygons)
-        if obj_faces < 50:
-            continue
-
-        ensure_active_and_selected(obj)
-
-        mod = obj.modifiers.new(name="XR_Decimate", type='DECIMATE')
-        mod.decimate_type = 'COLLAPSE'
-        mod.ratio = global_ratio
-        mod.use_collapse_triangulate = True
-
-        try:
-            bpy.ops.object.modifier_apply(modifier=mod.name)
-        except Exception as e:
-            print(f"    [WARN] Decimate failed on {obj.name}: {e}")
-            if mod.name in [m.name for m in obj.modifiers]:
-                obj.modifiers.remove(mod)
+    # Determine mode
+    if ratio is not None:
+        # Mode 1: Fixed ratio per object
+        print(f"  [STEP] Decimate (ratio: {ratio:.0%} per object)")
+        for obj in mesh_objects:
+            _decimate_object(obj, ratio)
+    
+    elif per_object_max is not None:
+        # Mode 2: Per-object max tris
+        print(f"  [STEP] Decimate (per-object max: {per_object_max:,})")
+        for obj in mesh_objects:
+            obj_tris = get_object_tris(obj)
+            if obj_tris <= per_object_max:
+                continue
+            obj_ratio = per_object_max / obj_tris
+            obj_ratio = max(0.05, min(1.0, obj_ratio))
+            _decimate_object(obj, obj_ratio)
+    
+    elif target_tris is not None:
+        # Mode 3: Global target distributed proportionally
+        print(f"  [STEP] Decimate (target: {target_tris:,}, current: {current_total:,})")
+        if current_total <= target_tris:
+            print(f"    Already below target, skipping")
+            return
+        
+        # Distribute proportionally: each object keeps same share of the budget
+        # but objects below a minimum threshold are left untouched
+        MIN_TRIS_TO_DECIMATE = 50
+        
+        # Calculate per-object ratios proportionally
+        obj_tris_list = []
+        reducible_total = 0
+        for obj in mesh_objects:
+            t = get_object_tris(obj)
+            obj_tris_list.append((obj, t))
+            if t > MIN_TRIS_TO_DECIMATE:
+                reducible_total += t
+        
+        if reducible_total <= 0:
+            return
+        
+        # How much we need to remove from the reducible pool
+        needed_reduction = current_total - target_tris
+        reduction_ratio = needed_reduction / reducible_total
+        reduction_ratio = max(0.0, min(0.95, reduction_ratio))
+        
+        for obj, obj_tris in obj_tris_list:
+            if obj_tris <= MIN_TRIS_TO_DECIMATE:
+                continue
+            obj_ratio = 1.0 - reduction_ratio  # keep ratio
+            obj_ratio = max(0.05, obj_ratio)
+            _decimate_object(obj, obj_ratio)
+    
+    else:
+        print("  [STEP] Decimate: no target/ratio/per_object_max specified, skipping")
+        return
 
     final_total = get_total_tris()
     print(f"    Result: {final_total:,} tris ({(1 - final_total/max(current_total,1))*100:.1f}% reduction)")
+
+
+def _decimate_object(obj, ratio):
+    """Apply decimation to a single object."""
+    ensure_active_and_selected(obj)
+    
+    before = len(obj.data.polygons)
+    
+    mod = obj.modifiers.new(name="XR_Decimate", type='DECIMATE')
+    mod.decimate_type = 'COLLAPSE'
+    mod.ratio = ratio
+    mod.use_collapse_triangulate = True
+
+    try:
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    except Exception as e:
+        print(f"    [WARN] Decimate failed on {obj.name}: {e}")
+        if mod.name in [m.name for m in obj.modifiers]:
+            obj.modifiers.remove(mod)
+
+
+def step_merge_all():
+    """Merge ALL mesh objects into a single object."""
+    print("  [STEP] Merge all into one")
+    
+    mesh_objects = get_mesh_objects()
+    if len(mesh_objects) <= 1:
+        print("    Already single object, skipping")
+        return
+    
+    count = len(mesh_objects)
+    
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in mesh_objects:
+        obj.select_set(True)
+        obj.hide_set(False)
+        obj.hide_viewport = False
+    
+    bpy.context.view_layer.objects.active = mesh_objects[0]
+    
+    try:
+        bpy.ops.object.join()
+        print(f"    Merged {count} objects into one")
+    except Exception as e:
+        print(f"    [WARN] Merge failed: {e}")
 
 
 def step_auto_smooth(objects, angle_degrees=30):
@@ -514,10 +599,16 @@ def process_model(model_entry, global_settings, model_index, total_models):
     filepath = model_entry["path"]
     filename = os.path.basename(filepath)
     ext = Path(filepath).suffix
-    pipeline = global_settings["pipeline"]
+    
+    # Per-model pipeline overrides: merge global settings with model-specific ones
+    pipeline = dict(global_settings["pipeline"])
+    if "pipeline" in model_entry:
+        pipeline.update(model_entry["pipeline"])
 
-    # Per-model target override
-    target_tris = model_entry.get("target_tris", global_settings["target_tris"])
+    # Per-model decimation overrides
+    target_tris = model_entry.get("target_tris", global_settings.get("target_tris"))
+    ratio = model_entry.get("ratio", global_settings.get("ratio"))
+    per_object_max = model_entry.get("per_object_max", global_settings.get("per_object_max"))
 
     print(f"\n{'='*60}")
     print(f"[{model_index+1}/{total_models}] {filename}")
@@ -557,6 +648,7 @@ def process_model(model_entry, global_settings, model_index, total_models):
     total_steps = sum([
         pipeline.get("clean_topology", False),
         pipeline.get("remove_small_parts", False),
+        pipeline.get("merge_all", False),
         pipeline.get("merge_by_material", False),
         pipeline.get("decimate", True),
         pipeline.get("auto_smooth", False),
@@ -576,17 +668,26 @@ def process_model(model_entry, global_settings, model_index, total_models):
         threshold = pipeline.get("remove_small_parts_threshold", 0.01)
         step_remove_small_parts(get_mesh_objects(), threshold)
 
-    # Step 3: Merge by material
-    if pipeline.get("merge_by_material", True):
+    # Step 3: Merge all (takes priority over merge_by_material)
+    if pipeline.get("merge_all", False):
+        step_num += 1
+        report_progress(model_index, total_models, filename, f"merge all ({step_num}/{total_steps})")
+        step_merge_all()
+    elif pipeline.get("merge_by_material", True):
         step_num += 1
         report_progress(model_index, total_models, filename, f"merge by material ({step_num}/{total_steps})")
         step_merge_by_material(get_mesh_objects())
 
-    # Step 4: Decimate
+    # Step 4: Decimate (supports multiple modes)
     if pipeline.get("decimate", True):
         step_num += 1
         report_progress(model_index, total_models, filename, f"decimate ({step_num}/{total_steps})")
-        step_decimate(get_mesh_objects(), target_tris)
+        step_decimate(
+            get_mesh_objects(),
+            target_tris=target_tris,
+            ratio=ratio,
+            per_object_max=per_object_max,
+        )
 
     # Step 5: Auto-smooth
     if pipeline.get("auto_smooth", True):

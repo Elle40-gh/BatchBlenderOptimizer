@@ -223,20 +223,43 @@ class XROptimizerApp:
         right_frame.pack_propagate(False)
 
         # Global settings
-        global_frame = ttk.LabelFrame(right_frame, text="Global Defaults", padding=5)
+        global_frame = ttk.LabelFrame(right_frame, text="Decimation", padding=5)
         global_frame.pack(fill=tk.X, pady=(0, 5))
 
-        ttk.Label(global_frame, text="Target tris:").grid(row=0, column=0, sticky=tk.W)
-        self.target_var = tk.IntVar(value=self.settings["target_tris"])
-        ttk.Entry(global_frame, textvariable=self.target_var, width=10).grid(row=0, column=1, padx=5)
+        # Decimation mode selector
+        ttk.Label(global_frame, text="Mode:").grid(row=0, column=0, sticky=tk.W)
+        self.decimate_mode_var = tk.StringVar(value=self.settings.get("decimate_mode", "target_tris"))
+        mode_combo = ttk.Combobox(global_frame, textvariable=self.decimate_mode_var,
+                                   values=["target_tris", "ratio", "per_object_max"], 
+                                   width=14, state="readonly")
+        mode_combo.grid(row=0, column=1, padx=5)
+        mode_combo.bind("<<ComboboxSelected>>", self._on_decimate_mode_change)
 
-        ttk.Label(global_frame, text="Min tris skip:").grid(row=1, column=0, sticky=tk.W)
+        ttk.Label(global_frame, text="Target tris (total):").grid(row=1, column=0, sticky=tk.W)
+        self.target_var = tk.IntVar(value=self.settings["target_tris"])
+        self.target_entry = ttk.Entry(global_frame, textvariable=self.target_var, width=10)
+        self.target_entry.grid(row=1, column=1, padx=5)
+
+        ttk.Label(global_frame, text="Ratio (%):").grid(row=2, column=0, sticky=tk.W)
+        self.ratio_var = tk.IntVar(value=self.settings.get("ratio_percent", 50))
+        self.ratio_entry = ttk.Entry(global_frame, textvariable=self.ratio_var, width=10)
+        self.ratio_entry.grid(row=2, column=1, padx=5)
+
+        ttk.Label(global_frame, text="Per-object max:").grid(row=3, column=0, sticky=tk.W)
+        self.per_object_max_var = tk.IntVar(value=self.settings.get("per_object_max", 5000))
+        self.per_object_entry = ttk.Entry(global_frame, textvariable=self.per_object_max_var, width=10)
+        self.per_object_entry.grid(row=3, column=1, padx=5)
+
+        ttk.Label(global_frame, text="Min tris skip:").grid(row=4, column=0, sticky=tk.W)
         self.min_skip_var = tk.IntVar(value=self.settings["min_tris_skip"])
-        ttk.Entry(global_frame, textvariable=self.min_skip_var, width=10).grid(row=1, column=1, padx=5)
+        ttk.Entry(global_frame, textvariable=self.min_skip_var, width=10).grid(row=4, column=1, padx=5)
 
         self.backup_var = tk.BooleanVar(value=self.settings["backup"])
         ttk.Checkbutton(global_frame, text="Create .bak backups",
-                        variable=self.backup_var).grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=5)
+                        variable=self.backup_var).grid(row=5, column=0, columnspan=2, sticky=tk.W, pady=5)
+
+        # Highlight active mode fields
+        self._on_decimate_mode_change()
 
         # Pipeline settings
         pipe_frame = ttk.LabelFrame(right_frame, text="Pipeline Steps", padding=5)
@@ -248,6 +271,7 @@ class XROptimizerApp:
         steps = [
             ("clean_topology", "Clean topology (merge verts)"),
             ("remove_small_parts", "Remove small detached parts"),
+            ("merge_all", "Merge ALL into one mesh"),
             ("merge_by_material", "Merge objects by material"),
             ("decimate", "Decimate (reduce polys)"),
             ("auto_smooth", "Auto-smooth normals"),
@@ -255,29 +279,33 @@ class XROptimizerApp:
         ]
 
         for i, (key, label) in enumerate(steps):
-            var = tk.BooleanVar(value=pipeline.get(key, True))
+            default_val = pipeline.get(key, False if key == "merge_all" else True)
+            var = tk.BooleanVar(value=default_val)
             self.pipe_vars[key] = var
             ttk.Checkbutton(pipe_frame, text=label, variable=var).grid(
                 row=i, column=0, sticky=tk.W, pady=1)
 
-        # Texture max size
-        ttk.Label(pipe_frame, text="Max texture px:").grid(row=len(steps), column=0, sticky=tk.W, pady=(5, 0))
+        # Parameters
+        row_after_steps = len(steps)
+        ttk.Separator(pipe_frame, orient=tk.HORIZONTAL).grid(
+            row=row_after_steps, column=0, sticky=tk.EW, pady=5)
+
+        param_start = row_after_steps + 1
+        ttk.Label(pipe_frame, text="Max texture px:").grid(row=param_start, column=0, sticky=tk.W, pady=(5, 0))
         self.tex_size_var = tk.IntVar(value=pipeline.get("texture_max_size", 2048))
         tex_combo = ttk.Combobox(pipe_frame, textvariable=self.tex_size_var,
                                   values=[512, 1024, 2048, 4096], width=8, state="readonly")
-        tex_combo.grid(row=len(steps) + 1, column=0, sticky=tk.W, padx=20)
+        tex_combo.grid(row=param_start + 1, column=0, sticky=tk.W, padx=20)
 
-        # Smooth angle
-        ttk.Label(pipe_frame, text="Smooth angle (°):").grid(row=len(steps) + 2, column=0, sticky=tk.W, pady=(5, 0))
+        ttk.Label(pipe_frame, text="Smooth angle (°):").grid(row=param_start + 2, column=0, sticky=tk.W, pady=(5, 0))
         self.smooth_angle_var = tk.IntVar(value=pipeline.get("auto_smooth_angle", 30))
         ttk.Entry(pipe_frame, textvariable=self.smooth_angle_var, width=8).grid(
-            row=len(steps) + 3, column=0, sticky=tk.W, padx=20)
+            row=param_start + 3, column=0, sticky=tk.W, padx=20)
 
-        # Small parts threshold
-        ttk.Label(pipe_frame, text="Small parts (% of largest):").grid(row=len(steps) + 4, column=0, sticky=tk.W, pady=(5, 0))
+        ttk.Label(pipe_frame, text="Small parts (% of largest):").grid(row=param_start + 4, column=0, sticky=tk.W, pady=(5, 0))
         self.small_parts_var = tk.DoubleVar(value=pipeline.get("remove_small_parts_threshold", 0.01) * 100)
         ttk.Entry(pipe_frame, textvariable=self.small_parts_var, width=8).grid(
-            row=len(steps) + 5, column=0, sticky=tk.W, padx=20)
+            row=param_start + 5, column=0, sticky=tk.W, padx=20)
 
         # Apply target to selected button
         ttk.Button(right_frame, text="Apply Global Target to All",
@@ -307,24 +335,40 @@ class XROptimizerApp:
                                     state=tk.DISABLED)
         self.stop_btn.pack(side=tk.LEFT)
 
-        # Log area
+        # Log area (expandable)
         log_frame = ttk.LabelFrame(main_frame, text="Log", padding=5)
-        log_frame.pack(fill=tk.BOTH, expand=False, pady=(5, 0))
+        log_frame.pack(fill=tk.BOTH, expand=True, pady=(5, 0))
 
-        self.log_text = tk.Text(log_frame, height=8, wrap=tk.WORD, state=tk.DISABLED,
+        self.log_text = tk.Text(log_frame, height=10, wrap=tk.WORD, state=tk.DISABLED,
                                  font=("Consolas", 9))
         log_scroll = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=log_scroll.set)
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
+        # Log file setup
+        log_dir = os.path.join(SCRIPT_DIR, "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.log_file_path = os.path.join(log_dir, f"xr_optimizer_{timestamp}.log")
+        self.log_file = open(self.log_file_path, 'w', encoding='utf-8')
+
         # Context menu for treeview
         self.context_menu = tk.Menu(self.root, tearoff=0)
-        self.context_menu.add_command(label="Set Target Tris...", command=self.set_target_for_selected)
+        self.context_menu.add_command(label="Set Decimation Value...", command=self.set_target_for_selected)
         self.context_menu.add_command(label="Reset to Global Default", command=self.reset_target_selected)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="Toggle Merge All", command=self.toggle_merge_selected)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="Select All", command=self.select_all)
         self.context_menu.add_command(label="Deselect All", command=self.deselect_all)
+
+    def _on_decimate_mode_change(self, event=None):
+        """Enable/disable fields based on active decimation mode."""
+        mode = self.decimate_mode_var.get()
+        self.target_entry.configure(state="normal" if mode == "target_tris" else "disabled")
+        self.ratio_entry.configure(state="normal" if mode == "ratio" else "disabled")
+        self.per_object_entry.configure(state="normal" if mode == "per_object_max" else "disabled")
 
     # ============================================================
     # FILE MANAGEMENT
@@ -375,13 +419,12 @@ class XROptimizerApp:
                 return
 
         size_mb = os.path.getsize(filepath) / (1024 * 1024)
-        target = self.target_var.get()
+        display = self._get_global_display()
 
         model = {
             "path": filepath,
             "filename": os.path.basename(filepath),
             "size_mb": size_mb,
-            "target_tris": target,
             "selected": True,
         }
         self.model_list.append(model)
@@ -390,7 +433,7 @@ class XROptimizerApp:
             "☑" if model["selected"] else "☐",
             model["filename"],
             f"{size_mb:.1f}",
-            f"{target:,}",
+            display,
         ))
         model["iid"] = iid
 
@@ -430,15 +473,28 @@ class XROptimizerApp:
         if not selected_iids:
             return
 
+        mode = self.decimate_mode_var.get()
+
         dialog = tk.Toplevel(self.root)
-        dialog.title("Set Target Tris")
-        dialog.geometry("250x100")
+        dialog.title("Set Decimation Value")
+        dialog.geometry("280x130")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
 
-        ttk.Label(dialog, text="Target triangle count:").pack(pady=(10, 5))
-        var = tk.IntVar(value=self.target_var.get())
+        if mode == "target_tris":
+            label_text = "Target tris (total):"
+            default_val = self.target_var.get()
+        elif mode == "ratio":
+            label_text = "Ratio (%):"
+            default_val = self.ratio_var.get()
+        else:
+            label_text = "Per-object max tris:"
+            default_val = self.per_object_max_var.get()
+
+        ttk.Label(dialog, text=f"Mode: {mode}").pack(pady=(10, 2))
+        ttk.Label(dialog, text=label_text).pack(pady=(0, 5))
+        var = tk.IntVar(value=default_val)
         entry = ttk.Entry(dialog, textvariable=var, width=15)
         entry.pack()
         entry.focus_set()
@@ -446,29 +502,59 @@ class XROptimizerApp:
 
         def apply():
             val = var.get()
+            display = f"{val:,}" if mode != "ratio" else f"{val}%"
             for iid in selected_iids:
                 for m in self.model_list:
                     if m.get("iid") == iid:
-                        m["target_tris"] = val
-                        self.tree.set(iid, "target", f"{val:,}")
+                        m["decimate_value"] = val
+                        m["decimate_mode"] = mode
+                        self.tree.set(iid, "target", display)
             dialog.destroy()
 
         ttk.Button(dialog, text="Apply", command=apply).pack(pady=10)
         dialog.bind("<Return>", lambda e: apply())
 
-    def reset_target_selected(self):
-        target = self.target_var.get()
+    def toggle_merge_selected(self):
+        """Toggle merge_all override for selected models."""
         for iid in self.tree.selection():
             for m in self.model_list:
                 if m.get("iid") == iid:
-                    m["target_tris"] = target
-                    self.tree.set(iid, "target", f"{target:,}")
+                    current = m.get("merge_all", False)
+                    m["merge_all"] = not current
+                    # Visual indicator
+                    name = m["filename"]
+                    if not current:
+                        name = "⊕ " + name.lstrip("⊕ ")
+                    else:
+                        name = name.lstrip("⊕ ")
+                    self.tree.set(iid, "filename", name)
+
+    def reset_target_selected(self):
+        for iid in self.tree.selection():
+            for m in self.model_list:
+                if m.get("iid") == iid:
+                    m.pop("decimate_value", None)
+                    m.pop("decimate_mode", None)
+                    m.pop("merge_all", None)
+                    display = self._get_global_display()
+                    self.tree.set(iid, "target", display)
+                    self.tree.set(iid, "filename", m["filename"])
 
     def apply_global_target(self):
-        target = self.target_var.get()
+        display = self._get_global_display()
         for m in self.model_list:
-            m["target_tris"] = target
-            self.tree.set(m["iid"], "target", f"{target:,}")
+            m.pop("decimate_value", None)
+            m.pop("decimate_mode", None)
+            self.tree.set(m["iid"], "target", display)
+
+    def _get_global_display(self):
+        mode = self.decimate_mode_var.get()
+        if mode == "target_tris":
+            return f"{self.target_var.get():,}"
+        elif mode == "ratio":
+            return f"{self.ratio_var.get()}%"
+        else:
+            return f"≤{self.per_object_max_var.get():,}/obj"
 
     def select_all(self):
         for m in self.model_list:
@@ -488,9 +574,16 @@ class XROptimizerApp:
     def log(self, message):
         self.log_text.configure(state=tk.NORMAL)
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self.log_text.insert(tk.END, f"[{timestamp}] {message}\n")
+        line = f"[{timestamp}] {message}\n"
+        self.log_text.insert(tk.END, line)
         self.log_text.see(tk.END)
         self.log_text.configure(state=tk.DISABLED)
+        # Write to log file
+        try:
+            self.log_file.write(line)
+            self.log_file.flush()
+        except Exception:
+            pass
 
     # ============================================================
     # OPTIMIZATION EXECUTION
@@ -514,15 +607,27 @@ class XROptimizerApp:
             return
 
         # Build config JSON
+        mode = self.decimate_mode_var.get()
+        
+        # Global decimation settings based on mode
+        global_decimate = {}
+        if mode == "target_tris":
+            global_decimate["target_tris"] = self.target_var.get()
+        elif mode == "ratio":
+            global_decimate["ratio"] = self.ratio_var.get() / 100.0
+        elif mode == "per_object_max":
+            global_decimate["per_object_max"] = self.per_object_max_var.get()
+
         config = {
             "global_settings": {
-                "target_tris": self.target_var.get(),
+                **global_decimate,
                 "min_tris_skip": self.min_skip_var.get(),
                 "backup": self.backup_var.get(),
                 "pipeline": {
                     "clean_topology": self.pipe_vars["clean_topology"].get(),
                     "remove_small_parts": self.pipe_vars["remove_small_parts"].get(),
                     "remove_small_parts_threshold": self.small_parts_var.get() / 100.0,
+                    "merge_all": self.pipe_vars["merge_all"].get(),
                     "merge_by_material": self.pipe_vars["merge_by_material"].get(),
                     "decimate": self.pipe_vars["decimate"].get(),
                     "auto_smooth": self.pipe_vars["auto_smooth"].get(),
@@ -531,11 +636,29 @@ class XROptimizerApp:
                     "texture_max_size": self.tex_size_var.get(),
                 }
             },
-            "models": [
-                {"path": m["path"], "target_tris": m["target_tris"]}
-                for m in selected_models
-            ]
+            "models": []
         }
+        
+        # Build per-model entries with overrides
+        for m in selected_models:
+            entry = {"path": m["path"]}
+            
+            # Per-model decimation override
+            if "decimate_value" in m and "decimate_mode" in m:
+                m_mode = m["decimate_mode"]
+                m_val = m["decimate_value"]
+                if m_mode == "target_tris":
+                    entry["target_tris"] = m_val
+                elif m_mode == "ratio":
+                    entry["ratio"] = m_val / 100.0
+                elif m_mode == "per_object_max":
+                    entry["per_object_max"] = m_val
+            
+            # Per-model merge_all override
+            if m.get("merge_all"):
+                entry["pipeline"] = {"merge_all": True}
+            
+            config["models"].append(entry)
 
         # Save config to temp file
         config_path = os.path.join(SCRIPT_DIR, "xr_optimizer_job.json")
@@ -547,6 +670,9 @@ class XROptimizerApp:
         self.settings["target_tris"] = self.target_var.get()
         self.settings["min_tris_skip"] = self.min_skip_var.get()
         self.settings["backup"] = self.backup_var.get()
+        self.settings["decimate_mode"] = self.decimate_mode_var.get()
+        self.settings["ratio_percent"] = self.ratio_var.get()
+        self.settings["per_object_max"] = self.per_object_max_var.get()
         self.settings["pipeline"] = config["global_settings"]["pipeline"]
         save_settings(self.settings)
 
@@ -657,6 +783,7 @@ class XROptimizerApp:
         self.progress_var.set(100)
         self.status_var.set(message)
         self.log(message)
+        self.log(f"Log saved to: {self.log_file_path}")
 
     def stop_optimization(self):
         if self.process:
